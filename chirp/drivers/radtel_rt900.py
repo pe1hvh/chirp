@@ -2614,8 +2614,8 @@ struct {
   u8 unknown_a005;
   u8 unused_a006:4,   // A006
      pttmode:4;       //      PTT ID mode 0 = Off, BOT, EOT, Both
-  u8 sendtime;        // A007 last time send (raw)
-  u8 stoptime;        // A008 last time stop (raw)
+  u8 sendtime;        // A007 DTMF speed on time: 50/100/200/300/500 ms
+  u8 stoptime;        // A008 DTMF speed off time: same list
 } dtmf;
 
 #seekto 0xA020;
@@ -3169,10 +3169,15 @@ class RT950Pro(RT920):
         dtmf.append(self._map_setting("dtmf.pttmode", "PTT ID Mode",
                                       ["Off", "BOT", "EOT", "Both"],
                                       self._memobj.dtmf.pttmode))
+        speeds = ["50 ms", "100 ms", "200 ms", "300 ms", "500 ms"]
+        dtmf.append(self._map_setting("dtmf.sendtime", "DTMF Speed (On Time)",
+                                      speeds, self._memobj.dtmf.sendtime))
+        dtmf.append(self._map_setting("dtmf.stoptime",
+                                      "DTMF Speed (Off Time)",
+                                      speeds, self._memobj.dtmf.stoptime))
 
-        # The radio has 22 code groups; the first 5 are offered, as in the
-        # vendor CPS screen that was measured
-        for i in range(5):
+        # The memory has room for 22 code groups; the vendor CPS shows 15
+        for i in range(15):
             code = self._memobj.pttid[i].code
             rs = RadioSettingValueString(0, 6, self._decode_dtmf(code),
                                          False)
@@ -3232,29 +3237,21 @@ class RT950Pro(RT920):
             aprs.append(self._map_setting("aprs." + field, label, options,
                                           getattr(_aprs, field)))
 
-        def add_int(field, label, low, high):
-            def apply_int(setting, obj, name):
-                if setting.value.changed():
-                    setattr(obj, name, int(setting.value))
-
-            rs = RadioSettingValueInteger(
-                low, high, min(max(int(getattr(_aprs, field)), low), high))
-            rset = RadioSetting("aprs." + field, label, rs)
-            rset.set_apply_callback(apply_int, _aprs, field)
-            aprs.append(rset)
-
         add_list("aprs_switch", "APRS Enable", ["Off", "On"])
         add_list("gps_switch", "GPS Enable", ["Off", "On"])
         add_text("callsign", "Callsign", 6, "\xff",
                  chirp_common.CHARSET_UPPER_NUMERIC)
         add_list("ssid", "SSID", ["%i" % x for x in range(16)])
-        add_list("priority", "Priority", ["Low", "Normal", "High"])
-        add_int("txdelay", "Data TX Delay", 0, 9)
+        # Lists as in the vendor CPS (APRS Info screen)
+        add_list("priority", "Priority", ["Call", "APRS"])
+        add_list("txdelay", "Data TX Delay",
+                 ["%i ms" % x for x in (100, 150, 200, 250, 300, 400, 500,
+                                        750, 1000)])
         add_list("prompttone", "RX Prompt Tone", ["Off", "On"])
         add_list("autopopup", "RX Auto Popup", ["Off", "On"])
         add_list("fwdchannel", "Forward Channel",
-                 ["%i" % x for x in range(16)])
-        add_int("fwdwait", "Forward Wait", 0, 9)
+                 ["CH A", "CH B", "CH A + CH B"])
+        add_list("fwdwait", "Forward Wait", ["%i sec" % x for x in range(10)])
         add_text("message", "Custom Message", 40, "\x00",
                  chirp_common.CHARSET_ASCII)
         return aprs
