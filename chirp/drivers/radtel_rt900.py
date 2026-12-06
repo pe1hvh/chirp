@@ -2783,7 +2783,9 @@ class RT950Pro(RT920):
     _high_channels = (0x7800, 0x7C00)
     _ranges = [
         (0x0000, 0x7800),  # Channels 1-960
-        (0x8000, 0x8080),  # VFO A, B, C
+        # VFO A, B, C and the radio's own state at 0x8080-0x80FF; the radio
+        # erased 0x8080-0x80FF when only 0x8000-0x807F was written
+        (0x8000, 0x8100),
         (0x9000, 0x9080),  # Function settings (0x9080-0x90FF left alone)
         (0xA000, 0xA200),  # DTMF
         (0xB000, 0xB200),  # FM/AM/SSB modulation parameters
@@ -2888,14 +2890,33 @@ class RT950Pro(RT920):
             rf.has_bank = False
         rf.has_bank_names = self._has_zone_names
         rf.has_sub_devices = self._has_hf
+        # The zone tabs come and go with Channel Divide
+        rf.has_dynamic_subdevices = True
         return rf
 
+    def _zone_mode(self):
+        return (self._memobj is not None and
+                not self._memobj.settings.divide_channel)
+
     def get_sub_devices(self):
-        return [RT950ProVhfUhf(self._mmap),
-                RT950ProFM(self._mmap),
-                RT950ProAM(self._mmap),
-                RT950ProHF(self._mmap),
-                ]
+        devices = [RT950ProVhfUhf(self._mmap)]
+        if self._zone_mode():
+            # In Zone CH Mode the radio shows each zone as its own list of
+            # 99 channels, as the vendor CPS does; one tab per zone, next
+            # to the full list with banks
+            for zone in range(RT950PRO_ZONES):
+                name = str(self._memobj.zones[zone].name).rstrip("\xff\x00 ")
+                variant = "Zone %i" % (zone + 1)
+                if name:
+                    variant += " " + name
+                zone_cls = type("RT950ProZone%i" % (zone + 1),
+                                (RT950ProZone,),
+                                {"VARIANT": variant, "_zone": zone})
+                devices.append(zone_cls(self._mmap))
+        devices += [RT950ProFM(self._mmap),
+                    RT950ProAM(self._mmap),
+                    RT950ProHF(self._mmap)]
+        return devices
 
     @classmethod
     def get_prompts(cls):
@@ -3031,9 +3052,8 @@ class RT950Pro(RT920):
         rset = self._map_setting("settings.divide_channel", "Channel Divide",
                                  ["Zone CH Mode", "All CH Mode"],
                                  _settings.divide_channel)
-        rset.set_warning(
-            "Changing this setting requires saving the .IMG file and "
-            "opening it back up to enable/disable the Banks (Zones) tab.")
+        # The zone tabs and banks follow this setting
+        rset.set_volatile(True)
         funcs.append(rset)
         return funcs
 
@@ -3256,6 +3276,47 @@ class RT950ProVhfUhf(RT950Pro):
     VENDOR = "Radtel"
     MODEL = "RT-950 Pro"
     VARIANT = "VHF/UHF"
+
+
+class RT950ProZone(RT950Pro):
+    """Radtel RT-950 Pro zone subdevice: channels 1-99 of one zone
+
+    Memory n of zone z is channel (z * 99) + n of the radio; the data is
+    shared with the VHF/UHF list.
+    """
+    VENDOR = "Radtel"
+    MODEL = "RT-950 Pro"
+    VARIANT = "Zone"
+    _zone = 0
+    _zone_size = 99
+
+    def get_features(self):
+        rf = super().get_features()
+        rf.memory_bounds = (1, self._zone_size)
+        rf.has_sub_devices = False
+        rf.has_dynamic_subdevices = False
+        rf.has_bank = False
+        rf.has_settings = False
+        return rf
+
+    def get_sub_devices(self):
+        return []
+
+    def _channel(self, number):
+        return self._zone * self._zone_size + number
+
+    def get_raw_memory(self, number):
+        return super().get_raw_memory(self._channel(number))
+
+    def get_memory(self, number):
+        mem = super().get_memory(self._channel(number))
+        mem.number = number
+        return mem
+
+    def set_memory(self, mem):
+        channel = mem.dupe()
+        channel.number = self._channel(mem.number)
+        super().set_memory(channel)
 
 
 class RT950ProFM(RT920FM, RT950Pro):
